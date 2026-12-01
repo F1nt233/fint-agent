@@ -1,0 +1,84 @@
+import os
+from pathlib import Path
+
+
+def _load_dotenv(path: Path) -> None:
+    """读取项目根目录的 .env（如果存在），不覆盖已有的环境变量。
+
+    这样做是为了不用额外依赖 python-dotenv：一行 KEY=VALUE，忽略空行和 # 注释。
+    """
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+_load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
+# 密钥从环境变量读取（或项目根目录的 .env），不写进仓库
+API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
+
+# API base URL
+BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+
+# Model to use
+BASE_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
+
+# 单次loop数限制
+MAX_ITERATIONS=30
+
+#上下文压缩参数
+COMPRESSION_THRESHOLD = 50000       # 估算 token 超过这个阈值就触发压缩
+PROTECT_FIRST = 3                   # 头部保护区消息数（user 首问 + 早期工具成果往往最关键）
+KEEP_RECENT_TOOL_RESULTS = 3        # 仅保留最近 N 条 tool 输出原文，更早的清空占位
+TAIL_TOKEN_BUDGET = 20000           # 尾部预算：从后往前累加，直到撞线，留给模型"最近记忆"
+SUMMARY_MAX_TOKENS = 3000           # 摘要 LLM 调用的 max_tokens
+SUMMARY_PER_MSG_CHARS = 2000        # 喂给摘要器时，单条消息的截断上限
+COMPRESSION_MIN_SHRINK = 0.9        # 压缩后必须降到原 token 的 90% 以下，否则视为卡死
+
+#截断续写
+CONTINUE_MESSAGE = "Please continue from where you left off."
+MAX_CONTINUATIONS = 3               # 单轮对话内最多自动续写几次
+
+#子代理委托
+MAX_CHILD_ITERATIONS = 15
+
+# 数据库固定放在脚本同目录的 logs 下，和从哪个目录启动无关
+BASE_DIR = Path(__file__).resolve().parent.parent
+LOG_DIR = BASE_DIR / "logs"
+LOG_DIR.mkdir(exist_ok=True)
+DB_PATH = str(LOG_DIR / "state.db")
+
+# 调用者身份：主控 / 专家代理
+ROLE_MAIN = "fint-agent"
+ROLE_EXPERT = "expert"
+VALID_ROLES = (ROLE_MAIN, ROLE_EXPERT)
+
+#可以处于的合法状态
+VALID_STATUS = ("pending", "in_progress", "completed", "skipped", "blocked")
+
+#合法状态的标识
+STATUS_MARK = {
+    "pending":     "[ ]",
+    "in_progress": "[~]",
+    "completed":   "[x]",
+    "skipped":     "[-]",
+    "blocked":     "[!]",
+}
+
+# 合法迁移：当前状态 -> 允许迁到
+TRANSITIONS = {
+    "pending":     {"in_progress", "skipped", "blocked", "pending","completed"},
+    "in_progress": {"completed", "blocked", "pending", "in_progress"},
+    "blocked":     {"pending", "skipped", "blocked"},
+    "completed":   {"pending", "completed"},     # 只能显式重开
+    "skipped":     {"pending", "skipped"},
+}
+
+# 搜索服务：bocha(博查)
+SEARCH_PROVIDER = "bocha"
+BOCHA_API_KEY = os.getenv("BOCHA_API_KEY", "")          # 从 open.bochaai.com 控制台拿
