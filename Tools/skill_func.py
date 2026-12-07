@@ -55,7 +55,8 @@ def discover_skills() -> list[dict]:
 
     skills = []
     for skill_dir in sorted(SKILLS_DIR.iterdir()):
-        if not skill_dir.is_dir():
+        # 只读直接子目录，忽略 _ 开头的隐藏目录
+        if not skill_dir.is_dir() or skill_dir.name.startswith("_"):
             continue
         skill_file = skill_dir / "SKILL.md"
         if not skill_file.exists():
@@ -67,6 +68,7 @@ def discover_skills() -> list[dict]:
         skills.append({
             "name": metadata.get("name", skill_dir.name),
             "description": metadata.get("description", "(无描述)"),
+            "quality": int(metadata.get("quality", 0) or 0),      # ← 新增
             "path": str(skill_file),
         })
     return skills

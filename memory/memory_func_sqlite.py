@@ -59,6 +59,19 @@ def init_db(db_path: str) -> sqlite3.Connection:
 
         CREATE INDEX IF NOT EXISTS idx_tasks_session_seq ON tasks(session_id, seq);
 
+        CREATE TABLE IF NOT EXISTS skill_stats (
+            name       TEXT PRIMARY KEY,
+            uses       INTEGER NOT NULL DEFAULT 0,   -- 被加载次数（主控 skill_view + 专家静态注入）
+            success    INTEGER NOT NULL DEFAULT 0,   -- 加载后任务成功收尾次数
+            quality    INTEGER NOT NULL DEFAULT 0,   -- 审核时人工打分 0-10
+            last_used  REAL,                          -- 最后一次加载时间（unix 秒）
+            created_at REAL NOT NULL,
+            status     TEXT NOT NULL DEFAULT 'active'
+                    CHECK (status IN ('active','archived','deleted')) --status是可用，archived是存档，deleted是删除
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_skill_stats_status ON skill_stats(status, last_used);
+
         -- FTS5 contentless 表：靠下面的 AFTER INSERT 触发器把 content 同步进来
         CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts
             USING fts5(content, content=messages, content_rowid=id);
@@ -317,3 +330,46 @@ def update_todo_status(
         )
     conn.commit()
     return cur.rowcount == 1
+
+#技能使用计数：每次加载 +1
+def touch_skill(conn: sqlite3.Connection, name: str) -> None:
+    now = time.time()
+    conn.execute(
+        "INSERT INTO skill_stats(name, uses, last_used, created_at) VALUES(?, 1, ?, ?) "
+        "ON CONFLICT(name) DO UPDATE SET uses = uses + 1, last_used = excluded.last_used",
+        (name, now, now),
+    )
+    conn.commit()
+
+#新技能转正：审核通过时调用
+def register_skill(conn: sqlite3.Connection, name: str, quality: int) -> None:
+    conn.execute(
+        "INSERT INTO skill_stats(name, quality, created_at) VALUES(?, ?, ?) "
+        "ON CONFLICT(name) DO UPDATE SET quality = excluded.quality, status = 'active'",
+        (name, quality, time.time()),
+    )
+    conn.commit()
+
+#任务成功收尾时回填
+def bump_skill_success(conn: sqlite3.Connection, names: list[str]) -> None:
+    if not names:
+        return
+    conn.executemany(
+        "UPDATE skill_stats SET success = success + 1 WHERE name = ?",
+        [(n,) for n in names],
+    )
+    conn.commit()
+
+#启动时对齐：磁盘上有、表里没有的技能自动补登记，避免漏统计
+def sync_skills(conn: sqlite3.Connection, skills: list[dict]) -> list[str]:
+    """skills 传 discover_skills() 的结果；返回本次新补登的技能名。"""
+    rows = {r[0] for r in conn.execute("SELECT name FROM skill_stats")}
+    new = [s for s in skills if s["name"] not in rows]
+    if new:
+        conn.executemany(
+            "INSERT INTO skill_stats(name, quality, created_at) VALUES(?, ?, ?)",
+            [(s["name"], s.get("quality", 0), time.time()) for s in new],
+        )
+        conn.commit()
+    return [s["name"] for s in new]
+

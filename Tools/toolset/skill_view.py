@@ -1,13 +1,18 @@
 from ..tool_func import registry
 from ..skill_func import load_skill
 from resource import config
+from memory import memory_func_sqlite as mfs
 
 
-def handle_skill_view(args, **kwargs):
+def handle_skill_view(args, conn = None,**kwargs):
     """按名称加载技能正文；找不到时返回错误串让模型自己改。"""
     name = args.get("name", "")
     content = load_skill(name)
-    return content if content else f"(error: skill '{name}' not found)"
+    if not content:
+        return f"(error: skill '{name}' not found)"
+    if conn is not None:
+        mfs.touch_skill(conn, name)
+    return content
 
 
 registry.register(

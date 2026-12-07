@@ -66,7 +66,7 @@ registry.register(
             "properties": {
                 "filename": {
                     "type": "string",
-                    "description": "可选，导出文件名（不含目录）。留空自动按session的description命名",
+                    "description": "导出文件名，默认为session的description属性优先，然后是时间戳，后缀为.json",
                 },
                 "include_reasoning": {
                     "type": "boolean",

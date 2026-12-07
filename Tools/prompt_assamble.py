@@ -82,7 +82,7 @@ def build_system_prompt() -> str:
         parts.append(f"#skill_list\n{skill}")
 
     expert = expert_func.render_expert_index()
-    if skill:
+    if expert:
         parts.append(f"#expert_list\n{expert}")
 
     project = find_project_context(str(Path.cwd()))

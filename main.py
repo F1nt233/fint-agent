@@ -1,11 +1,13 @@
 #依赖项（外部库）
 import importlib,json,sqlite3,pkgutil
+import argparse
 from openai import OpenAI
-import sqlite3
 
 
 #依赖项（内部包）
 import Tools.tool_func
+from Tools import reflect_func as rf
+from Tools import skill_func as sf
 from Tools import prompt_assamble as pa
 from memory import memory_func_sqlite as mfs
 from memory import memory_summarise as ms
@@ -16,7 +18,6 @@ from resource import config
 #创建/系统提示词
 client = OpenAI(base_url=config.BASE_URL, api_key=config.API_KEY)
 
-
 #工具上线：自动导入 Tools/toolset 下所有模块，import 的副作用即注册
 for _mod in pkgutil.iter_modules(ts.__path__):
     if _mod.name.startswith("_"):
@@ -26,9 +27,7 @@ for _mod in pkgutil.iter_modules(ts.__path__):
 for _problem in Tools.tool_func.registry.validate():
     print(f"  [tool] {_problem}")
 
-
  
-
 #核心循环
 def run_conversation(
         user_message: str, 
@@ -161,6 +160,9 @@ if __name__ == "__main__":
     print("=== fint 自组agent_v0.1.1 ===")
     #初始化数据库和会话
     conn = mfs.init_db(config.DB_PATH)
+    added = mfs.sync_skills(conn, sf.discover_skills())
+    if added:
+        print(f"已同步 {added} 技能到数据库")
     session_id = mfs.init_session(conn, source="cli")
     task_state = ms.TaskState(conn,session_id)
 
@@ -178,6 +180,7 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("\n已中断。")
     finally:
+        rf.reflect_on_exit(conn, session_id)
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         conn.close()
         print("数据库已关闭。")

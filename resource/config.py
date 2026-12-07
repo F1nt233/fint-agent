@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 
 
@@ -52,6 +53,39 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 LOG_DIR = BASE_DIR / "logs"
 LOG_DIR.mkdir(exist_ok=True)
 DB_PATH = str(LOG_DIR / "state.db")
+
+#skill库地址
+SKILLS_DIR = BASE_DIR / "resource" / "skills"
+DRAFT_DIR = SKILLS_DIR / "_drafts"
+LOG_DIR = BASE_DIR / "logs" / "reflect"
+TEMPLATE_FILE = BASE_DIR / "resource" / "templates" / "SKILL_example.md"
+
+# skill引入参数
+MAX_TRACE_CHARS = 24000
+PER_MSG_CHARS = 300
+MAX_TOOL_OUTPUT_CHARS = 600
+NAME_RE = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
+REQUIRED_SECTIONS = ("# 何时用", "# 步骤", "# 判据", "# 反模式")
+ABS_PATH_RE = re.compile(
+    r"(?<![A-Za-z])[A-Za-z]:[\\/]"                          # C:\ 或 C:/
+    r"|\\\\"                                                 # UNC \\server
+    r"|(?:^|[\s\"'(])/(?:home|Users|mnt|root|tmp|opt|d)/"    # unix / git-bash
+    r"|(?:^|[\s\"'(])~/"                                     # ~/
+)
+
+
+#退出时自动复盘
+REFLECT_ON_EXIT = True
+REFLECT_MIN_TOOL_CALLS = 8        # 工具调用少于这个数就不跑，省一次 API
+QUALITY_THRESHOLD = 8            # 复盘后技能质量低于这个值就不入库
+
+# 错误标识
+FAIL_MARKERS = (
+    "error", "Error", "Traceback", "Exception",
+    "not found", "No such file", "Permission denied",
+    "错误", "失败", "找不到", "不是内部或外部命令",
+)
+
 
 # 调用者身份：主控 / 专家代理
 ROLE_MAIN = "fint-agent"
