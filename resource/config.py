@@ -2,7 +2,6 @@ import os
 import re
 from pathlib import Path
 
-
 def _load_dotenv(path: Path) -> None:
     """读取项目根目录的 .env（如果存在），不覆盖已有的环境变量。
 
@@ -16,7 +15,6 @@ def _load_dotenv(path: Path) -> None:
             continue
         key, value = line.split("=", 1)
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
-
 
 _load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
@@ -46,7 +44,7 @@ CONTINUE_MESSAGE = "Please continue from where you left off."
 MAX_CONTINUATIONS = 3               # 单轮对话内最多自动续写几次
 
 #子代理委托
-MAX_CHILD_ITERATIONS = 15
+MAX_CHILD_ITERATIONS = 50
 
 # 数据库固定放在脚本同目录的 logs 下，和从哪个目录启动无关
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -116,3 +114,36 @@ TRANSITIONS = {
 # 搜索服务：bocha(博查)
 SEARCH_PROVIDER = "bocha"
 BOCHA_API_KEY = os.getenv("BOCHA_API_KEY", "")          # 从 open.bochaai.com 控制台拿
+
+#规划图参数
+"""
+ASSET_TYPES是资产图节点类型,包含根域名、子域名、IP、服务、端点和凭证。
+KINDS是意图节点类型,包含目标、意图、事实和发现。
+REL_TYPES是意图关系类型,包含生成、依赖、产生和关于。
+MAX_ATTEMPT是最大尝试次数,OBJECTIVE_MAX是写库前截断长度,防止planner灌长文本。
+ALLOWED_STATES是每种意图节点类型允许的状态,DEFAULT_STATE是默认状态。
+TRANSITIONS是每种意图节点类型允许的状态迁移。
+"""
+ASSET_TYPES = ("root_domain", "subdomain", "ip", "service", "endpoint", "credential")
+KINDS = ("goal", "intent", "fact", "finding")
+REL_TYPES = ("spawns", "depends_on", "yields", "about")
+MAX_ATTEMPT = 3
+OBJECTIVE_MAX = 200          # 写库前截断，防 planner 灌长文本
+
+ALLOWED_STATES = {
+    "goal":    ("open", "met", "abandoned"),
+    "intent":  ("pending", "ready", "active", "done", "failed", "abandoned"),
+    "fact":    ("confirmed", "dismissed"),
+    "finding": ("confirmed", "dismissed"),
+}
+DEFAULT_STATE = {"goal": "open", "intent": "pending", "fact": "confirmed", "finding": "confirmed"}
+
+TRANSITIONS = {
+    "goal":    {"open": {"met", "abandoned"}},
+    "intent":  {"pending": {"ready", "abandoned","active"},
+                "ready":   {"active", "abandoned"},
+                "active":  {"done", "failed", "abandoned"},
+                "failed":  {"ready", "abandoned"}},
+    "fact":    {"confirmed": {"dismissed"}},
+    "finding": {"confirmed": {"dismissed"}},
+}

@@ -17,6 +17,45 @@ def init_db(db_path: str) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys=ON")
     #初始创建session/messages/session_goal/tasks表，实现todo落库
     conn.executescript("""
+        CREATE TABLE IF NOT EXISTS assets (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL REFERENCES sessions(id),
+            type       TEXT NOT NULL CHECK (type IN
+                        ('root_domain','subdomain','ip','service','endpoint','credential')),
+            key        TEXT NOT NULL,
+            props      TEXT,
+            source     TEXT NOT NULL,
+            first_seen REAL NOT NULL,
+            UNIQUE(session_id, type, key)
+        );
+
+        CREATE TABLE IF NOT EXISTS intents (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL REFERENCES sessions(id),
+            kind       TEXT NOT NULL CHECK (kind IN ('goal','intent','fact','finding')),
+            state      TEXT NOT NULL,
+            objective  TEXT NOT NULL,
+            done_when  TEXT,
+            attempt    INTEGER NOT NULL DEFAULT 1,
+            evidence   TEXT,
+            created_at REAL NOT NULL,
+            CHECK (
+                (kind='goal'    AND state IN ('open','met','abandoned')) OR
+                (kind='intent'  AND state IN ('pending','ready','active','done','failed','abandoned')) OR
+                (kind='fact'    AND state IN ('confirmed','dismissed')) OR
+                (kind='finding' AND state IN ('confirmed','dismissed'))
+            )
+        );
+
+        CREATE TABLE IF NOT EXISTS intent_edges (
+            session_id TEXT NOT NULL,
+            src_id     INTEGER NOT NULL,
+            rel        TEXT NOT NULL CHECK (rel IN ('spawns','depends_on','yields','about')),
+            dst_id     INTEGER NOT NULL,
+            PRIMARY KEY (session_id, src_id, rel, dst_id),
+            CHECK (src_id <> dst_id)
+        );
+
         CREATE TABLE IF NOT EXISTS sessions (
             id TEXT PRIMARY KEY,
             source TEXT NOT NULL,

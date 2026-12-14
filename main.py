@@ -1,7 +1,7 @@
 #依赖项（外部库）
-import importlib,json,sqlite3,pkgutil
-import argparse
+import importlib,json,sqlite3,pkgutil,argparse
 from openai import OpenAI
+
 
 
 #依赖项（内部包）
@@ -13,6 +13,7 @@ from memory import memory_func_sqlite as mfs
 from memory import memory_summarise as ms
 from Tools import toolset as ts
 from resource import config
+from crew import crew_loop
 
 
 #创建/系统提示词
@@ -157,30 +158,48 @@ def run_conversation(
 
 #入口
 if __name__ == "__main__":
-    print("=== fint 自组agent_v0.1.1 ===")
-    #初始化数据库和会话
+    parser = argparse.ArgumentParser(description="fint agent")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--solo", action="store_true", help="单智能体模式（默认）")
+    group.add_argument("--crew", action="store_true", help="多智能体：规划者 + 专家执行")
+    args = parser.parse_args()
+
+    MODE = "crew" if args.crew else "solo"
+
+    print(f"=== fint 自组agent_v0.1.1 | mode={MODE} ===")
+
     conn = mfs.init_db(config.DB_PATH)
     added = mfs.sync_skills(conn, sf.discover_skills())
     if added:
         print(f"已同步 {added} 技能到数据库")
-    session_id = mfs.init_session(conn, source="cli")
-    task_state = ms.TaskState(conn,session_id)
 
-    # 会话开始时组装一次，整个会话复用；SOUL/MEMORY 的更新要下次会话才生效
-    cached_prompt = pa.build_system_prompt()
+    session_id = mfs.init_session(conn, source=f"cli-{MODE}")
+
+    # 两个模式各自准备自己的运行体，互不影响
+    if MODE == "solo":
+        task_state = ms.TaskState(conn, session_id)
+        cached_prompt = pa.build_system_prompt()
+
+        def runner(text: str) -> dict:
+            return run_conversation(text, conn, session_id, cached_prompt, task_state)
+    else:
+        def runner(text: str) -> dict:
+            return crew_loop.run_crew_turn(conn, session_id, text)
+
     print("打exit退出\n")
 
     try:
         while True:
             user_input = input("You:").strip()
             if not user_input or user_input.lower() in ("quit", "exit"):
-                break            
-            result = run_conversation(user_input, conn, session_id,cached_prompt,task_state)
+                break
+            result = runner(user_input)
             print(f"\nAssistant: {result['final_response']}\n")
     except KeyboardInterrupt:
         print("\n已中断。")
     finally:
-        rf.reflect_on_exit(conn, session_id)
+        if MODE == "solo":
+            rf.reflect_on_exit(conn, session_id)     # crew 暂不跑 reflect，见下
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         conn.close()
         print("数据库已关闭。")

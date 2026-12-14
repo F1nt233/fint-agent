@@ -1,0 +1,206 @@
+"""crew 模式主循环：planner 决策 → 派活给专家 → 回写图。"""
+#外部库
+import json
+import re
+#内部库
+from crew import plan_graph as pg
+from crew import planner as pl
+from memory import memory_func_sqlite as mfs
+from Tools import expert_func
+from resource import config
+
+EXPERT = "general_expert"      # v1 固定一个执行者
+MAX_SAME_DISPATCH = 2          # 同一任务连派 2 次就放弃
+STALL_ROUNDS = 3               # 连续 N 轮状态不变就停
+
+
+def _signature(conn, sid):
+    """进展签名：资产数 + 事实数 + 所有任务的状态串。"""
+    a = conn.execute("SELECT count(*) FROM assets WHERE session_id=?", (sid,)).fetchone()[0]
+    f = conn.execute("SELECT count(*) FROM intents WHERE session_id=? "
+                     "AND kind IN ('fact','finding')", (sid,)).fetchone()[0]
+    s = conn.execute("SELECT group_concat(id || ':' || state) FROM intents "
+                     "WHERE session_id=? AND kind='intent'", (sid,)).fetchone()[0] or ""
+    return (a, f, s)
+
+
+def _facts_summary(conn, sid, n: int = 5) -> str:
+    rows = conn.execute(
+        "SELECT objective FROM intents WHERE session_id=? AND kind IN ('fact','finding') "
+        "AND state='confirmed' ORDER BY id DESC LIMIT ?", (sid, n)).fetchall()
+    if not rows:
+        return ""
+    return "；".join(r[0] for r in reversed(rows))
+
+
+def _extract_result(text: str) -> tuple[str, str]:
+    """从专家输出里取 (状态, 摘要)。专家没写 SUMMARY 就退化成最后一行。"""
+    t = text or ""
+
+    # 专家代理触顶/报错的兜底字符串，不能当成功结果落 fact
+    if "(child agent: max iterations reached)" in t or "(child agent error:" in t:
+        return "failed", "专家代理触顶或报错，未得出有效结论"
+
+    m = re.search(r"SUMMARY[:：]\s*(.+)", t)
+    summary = m.group(1).strip()[:200] if m else ""
+    if not summary:
+        lines = [x.strip() for x in t.strip().splitlines() if x.strip()]
+        summary = lines[-1][:200] if lines else "(无输出)"
+    head = t[:300].lower()
+    status = "failed" if ("result: fail" in head or "失败" in head) else "done"
+    return status, summary
+
+
+_URL_RE = re.compile(r"https?://[\w.-]+(?::\d+)?(?:/[\w./?#=&-]*)?")
+
+
+def _upsert_url_asset(conn, sid, url, source="planner") -> int | None:
+    """把一个 URL 抽成 endpoint 资产；空或太短返回 None。"""
+    url = (url or "").strip().rstrip("/")
+    if len(url) < 8:
+        return None
+    key = re.sub(r"^https?://", "", url)   # 去协议，避免 http/https 重复计数
+    return pg.upsert_asset(conn, sid, "endpoint", key, {"url": url}, source=source)
+
+
+def _extract_assets_from_output(conn, sid, output) -> list[int]:
+    """从专家输出里抠 URL / 端口，落库，返回 asset_id 列表。"""
+    ids = []
+    seen = set()
+
+    for m in _URL_RE.finditer(output or ""):
+        u = m.group(0)
+        if u in seen:
+            continue
+        seen.add(u)
+        aid = _upsert_url_asset(conn, sid, u, source="expert")
+        if aid is not None:
+            ids.append(aid)
+
+    for m in re.finditer(r"(?:port|端口)\s*[:：]?\s*(\d{1,5})", output or "", re.I):
+        port = int(m.group(1))
+        aid = pg.upsert_asset(conn, sid, "service", str(port),
+                              {"port": port}, source="expert")
+        ids.append(aid)
+
+    return ids
+
+
+def _write_back(conn, sid, task: dict, output: str) -> str:
+    status, summary = _extract_result(output)
+
+    if status == "failed":
+        pg.set_intent_state(conn, sid, task["id"], "failed")
+        return f"任务 t{task['id']} 失败：{summary}"
+
+    if not pg.set_intent_state(conn, sid, task["id"], "done"):
+        return f"任务 t{task['id']} 状态已被改动，跳过回写"
+
+    # ① objective 里的目标 URL → endpoint 资产
+    goal_url_ids = []
+    for m in _URL_RE.finditer(task["objective"] or ""):
+        aid = _upsert_url_asset(conn, sid, m.group(0), source="planner")
+        if aid is not None:
+            goal_url_ids.append(aid)
+
+    # ② 专家输出里的 URL / 端口 → 资产
+    expert_asset_ids = _extract_assets_from_output(conn, sid, output)
+
+    # ③ 建 fact，挂 yields + about 边
+    fid = pg.upsert_intent(conn, sid, "fact", summary, evidence=f"expert:{EXPERT}")
+    pg.add_edge(conn, sid, task["id"], "yields", fid)
+    for aid in goal_url_ids + expert_asset_ids:
+        pg.add_edge(conn, sid, fid, "about", aid)
+
+    return f"任务 t{task['id']} 完成：{summary}"
+
+
+def run_crew_turn(conn, session_id: str, user_message: str) -> dict:
+    """一次用户输入 → 多轮 planner/executor，直到 finish 或无进展。"""
+    mfs.add_message(conn, session_id, {"role": "user", "content": user_message})
+
+    goal = conn.execute(
+        "SELECT id, state FROM intents WHERE session_id=? AND kind='goal' "
+        "ORDER BY id DESC LIMIT 1", (session_id,)).fetchone()
+    if goal is None or goal[1] == "met":
+        pg.upsert_intent(conn, session_id, "goal", user_message[:config.OBJECTIVE_MAX])
+
+
+    last_result = ""
+    last_sig, same = None, 0
+    dispatched = {}
+
+    while True:
+        sig = _signature(conn, session_id)
+        if sig == last_sig:
+            same += 1
+            if same >= STALL_ROUNDS:
+                return _close(conn, session_id, "连续多轮状态无变化，已停止")
+        else:
+            same, last_sig = 0, sig
+
+        candidates = pg.list_ready(conn, session_id)
+        try:
+            decision = pl.decide(conn, session_id, last_result)
+        except Exception as exc:
+            return _close(conn, session_id, f"planner 调用失败：{exc}")
+
+        err = pl.validate(decision, candidates, conn, session_id)
+        if err:
+            last_result = f"上一轮动作被拒绝：{err}"
+            continue
+
+        action = decision["action"]
+
+        if action == "finish":
+            gid = conn.execute("SELECT id FROM intents WHERE session_id=? AND kind='goal' LIMIT 1",
+                               (session_id,)).fetchone()[0]
+            pg.set_intent_state(conn, session_id, gid, "met")
+            text = _facts_summary(conn, session_id) or decision.get("reason") or "任务结束"
+            mfs.add_message(conn, session_id, {"role": "assistant", "content": text})
+            return {"final_response": text}
+
+        if action == "add":
+            tid = pg.upsert_intent(conn, session_id, "intent",
+                                   decision["objective"], done_when=decision["done_when"])
+            for dep in decision["depends_on"]:
+                pg.add_edge(conn, session_id, tid, "depends_on", dep)
+            last_result = f"已添加任务 t{tid}：{decision['objective']}"
+            continue
+
+        # dispatch
+        task = next((c for c in candidates if c["id"] == decision["task_id"]), None)
+        if task is None:
+            last_result = "该任务已不可派"
+            continue
+
+        n = dispatched.get(task["id"], 0) + 1
+        dispatched[task["id"]] = n
+        if n > MAX_SAME_DISPATCH:
+            pg.set_intent_state(conn, session_id, task["id"], "abandoned")
+            last_result = f"任务 t{task['id']} 重复派发 {n} 次，已放弃"
+            continue
+
+        if not pg.set_intent_state(conn, session_id, task["id"], "active"):
+            last_result = f"任务 t{task['id']} 状态竞争，跳过"
+            continue
+
+        snapshot = pg.render_snapshot(conn, session_id, 30, 30)
+        goal_text = task["objective"]
+        try:
+            child = expert_func.build_expert_agent(goal_text, snapshot[:2000], EXPERT)
+            if child is None:
+                raise RuntimeError(f"专家 {EXPERT} 不存在")
+            output = expert_func.run_expert_conversation(
+                child, conn=conn, session_id=session_id)
+        except Exception as exc:
+            pg.set_intent_state(conn, session_id, task["id"], "failed")
+            last_result = f"任务 t{task['id']} 执行异常：{exc}"
+            continue
+
+        last_result = _write_back(conn, session_id, task, output)
+
+
+def _close(conn, session_id: str, text: str) -> dict:
+    mfs.add_message(conn, session_id, {"role": "assistant", "content": text})
+    return {"final_response": text}

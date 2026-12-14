@@ -33,6 +33,11 @@ def handle_delete_session(args, conn=None,**kwargs):
             "VALUES('delete', ?, ?)",
             [(mid, content or "") for mid, content in msgs],
         )
+
+        conn.execute("DELETE FROM intent_edges WHERE session_id = ?", (full_id,))
+        conn.execute("DELETE FROM intents WHERE session_id = ?", (full_id,))
+        conn.execute("DELETE FROM assets WHERE session_id = ?", (full_id,))
+        
         cur = conn.execute(
             "DELETE FROM messages WHERE session_id = ?", (full_id,)
         )

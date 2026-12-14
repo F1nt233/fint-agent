@@ -57,11 +57,25 @@ def build_expert_agent(goal: str, context: str, expert: str) -> dict | None:
         "tools": child_tools,
     }
 
-def run_expert_conversation(child_env: dict) -> str:
-    """跑子代理自己的循环，只返回最终文本。"""
+def run_expert_conversation(child_env: dict,
+                            conn=None,
+                            session_id: str = None) -> str:
+    """跑子代理自己的循环，只返回最终文本。
+
+    conn / session_id 非空时，每一步都落库（assistant 含 reasoning、tool 结果），
+    便于回溯和 reflect。落库失败不影响主流程。
+    """
     messages = child_env["messages"]
     tools = child_env["tools"]
     system_prompt = child_env["system_prompt"]
+
+    def _persist(msg: dict) -> None:
+        if conn is not None and session_id:
+            try:
+                import memory.memory_func_sqlite as mfs
+                mfs.add_message(conn, session_id, msg)
+            except Exception:
+                pass
 
     for _ in range(config.MAX_CHILD_ITERATIONS):
         api_messages = [{"role": "system", "content": system_prompt}] + messages
@@ -87,7 +101,12 @@ def run_expert_conversation(child_env: dict) -> str:
                 }
                 for tc in assistant_msg.tool_calls
             ]
+        # 推理模型的思考过程（如有），存进 reasoning 字段
+        reasoning = getattr(assistant_msg, "reasoning_content", None)
+        if reasoning:
+            msg_dict["reasoning"] = reasoning
         messages.append(msg_dict)
+        _persist(msg_dict)
 
         if not assistant_msg.tool_calls:
             return assistant_msg.content or "(child returned empty response)"
@@ -113,6 +132,7 @@ def run_expert_conversation(child_env: dict) -> str:
                 "content": output,
             }
             messages.append(tool_msg)
+            _persist(tool_msg)
 
     return "(child agent: max iterations reached)"
 
