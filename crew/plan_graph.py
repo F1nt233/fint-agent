@@ -45,16 +45,18 @@ def upsert_intent(conn, session_id: str, kind: str, objective: str,
     conn.commit()
     return cur.lastrowid
 
-#对意图关系的唯一更新函数，返回rel_id
-def add_edge(conn, session_id: str, src_id: int, rel: str, dst_id: int) -> bool:
+#对意图关系的唯一更新函数，返回是否新建
+def add_edge(conn, session_id: str, src_id: int, rel: str, dst_id: int,
+             src_kind: str = "intent", dst_kind: str = "intent") -> bool:
     if rel not in config.REL_TYPES:
         raise ValueError(f"未知关系: {rel}")
     if src_id == dst_id:
         return False                  # 自环，直接拒，不劳烦数据库
 
     cur = conn.execute(
-        "INSERT OR IGNORE INTO intent_edges(session_id, src_id, rel, dst_id) VALUES(?, ?, ?, ?)",
-        (session_id, src_id, rel, dst_id),
+        "INSERT OR IGNORE INTO intent_edges"
+        "(session_id, src_id, src_kind, rel, dst_id, dst_kind) VALUES(?, ?, ?, ?, ?, ?)",
+        (session_id, src_id, src_kind, rel, dst_id, dst_kind),
     )
     conn.commit()
     return cur.rowcount == 1          # 已存在返回 False，不算错误
@@ -117,7 +119,8 @@ def list_facts(conn, session_id: str, limit: int = 500) -> list[dict]:
         SELECT i.id, i.kind, i.objective, i.evidence,
                (SELECT a.key FROM intent_edges e
                 JOIN assets a ON a.id = e.dst_id
-                WHERE e.session_id = i.session_id AND e.src_id = i.id AND e.rel = 'about'
+                WHERE e.session_id = i.session_id AND e.src_id = i.id
+                  AND e.rel = 'about' AND e.dst_kind = 'asset'
                 LIMIT 1) AS about_key
         FROM intents i
         WHERE i.session_id = ? AND i.kind IN ('fact', 'finding') AND i.state = 'confirmed'

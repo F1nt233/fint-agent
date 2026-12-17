@@ -50,10 +50,18 @@ def init_db(db_path: str) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS intent_edges (
             session_id TEXT NOT NULL,
             src_id     INTEGER NOT NULL,
+            src_kind   TEXT NOT NULL,
             rel        TEXT NOT NULL CHECK (rel IN ('spawns','depends_on','yields','about')),
             dst_id     INTEGER NOT NULL,
-            PRIMARY KEY (session_id, src_id, rel, dst_id),
-            CHECK (src_id <> dst_id)
+            dst_kind   TEXT NOT NULL,
+            PRIMARY KEY (session_id, src_id, src_kind, rel, dst_id, dst_kind),
+            CHECK (src_id <> dst_id),
+            -- 用约束锁死「什么边配什么指向」：about 是 intent->asset，其余都是 intent->intent
+            CHECK (
+                (rel = 'about' AND src_kind = 'intent' AND dst_kind = 'asset')
+                OR
+                (rel IN ('spawns','depends_on','yields') AND src_kind = 'intent' AND dst_kind = 'intent')
+            )
         );
 
         CREATE TABLE IF NOT EXISTS sessions (

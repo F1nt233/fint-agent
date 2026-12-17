@@ -34,33 +34,38 @@ def _facts_summary(conn, sid, n: int = 5) -> str:
 
 
 def _extract_result(text: str) -> tuple[str, str]:
-    """从专家输出里取 (状态, 摘要)。专家没写 SUMMARY 就退化成最后一行。"""
     t = text or ""
 
-    # 专家代理触顶/报错的兜底字符串，不能当成功结果落 fact
     if "(child agent: max iterations reached)" in t or "(child agent error:" in t:
         return "failed", "专家代理触顶或报错，未得出有效结论"
 
-    m = re.search(r"SUMMARY[:：]\s*(.+)", t)
-    summary = m.group(1).strip()[:200] if m else ""
-    if not summary:
-        lines = [x.strip() for x in t.strip().splitlines() if x.strip()]
-        summary = lines[-1][:200] if lines else "(无输出)"
-    head = t[:300].lower()
-    status = "failed" if ("result: fail" in head or "失败" in head) else "done"
-    return status, summary
+    # 只认显式的结论行：RESULT: 或 SUMMARY:
+    m = re.search(r"(?:RESULT|SUMMARY)[:：]\s*(.+)", t, re.I)
+    if m:
+        summary = m.group(1).strip()[:200]
+        head = t[:300].lower()
+        status = "failed" if ("result: fail" in head or "失败" in head) else "done"
+        return status, summary
+
+    # 没写 RESULT/SUMMARY，就是没产出有效结论，判失败，绝不抓末行兜底
+    return "failed", "专家未给出 RESULT/SUMMARY 结论"
 
 
-_URL_RE = re.compile(r"https?://[\w.-]+(?::\d+)?(?:/[\w./?#=&-]*)?")
+
+# 完整 URL，或裸 IP（可带端口）
+_URL_RE = re.compile(
+    r"(?:https?://[\w.-]+|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?(?:/[\w./?#=&-]*)?"
+)
+
 
 
 def _upsert_url_asset(conn, sid, url, source="planner") -> int | None:
-    """把一个 URL 抽成 endpoint 资产；空或太短返回 None。"""
     url = (url or "").strip().rstrip("/")
-    if len(url) < 8:
+    if not url:               # 空就返回 None，不再用长度卡
         return None
-    key = re.sub(r"^https?://", "", url)   # 去协议，避免 http/https 重复计数
+    key = re.sub(r"^https?://", "", url)
     return pg.upsert_asset(conn, sid, "endpoint", key, {"url": url}, source=source)
+
 
 
 def _extract_assets_from_output(conn, sid, output) -> list[int]:
@@ -106,11 +111,11 @@ def _write_back(conn, sid, task: dict, output: str) -> str:
     # ② 专家输出里的 URL / 端口 → 资产
     expert_asset_ids = _extract_assets_from_output(conn, sid, output)
 
-    # ③ 建 fact，挂 yields + about 边
+    # ③ 建 fact，挂 yields 边 + fact→asset 的 about 边（dst_kind 显式指向 asset 表）
     fid = pg.upsert_intent(conn, sid, "fact", summary, evidence=f"expert:{EXPERT}")
     pg.add_edge(conn, sid, task["id"], "yields", fid)
     for aid in goal_url_ids + expert_asset_ids:
-        pg.add_edge(conn, sid, fid, "about", aid)
+        pg.add_edge(conn, sid, fid, "about", aid, dst_kind="asset")
 
     return f"任务 t{task['id']} 完成：{summary}"
 
@@ -124,6 +129,10 @@ def run_crew_turn(conn, session_id: str, user_message: str) -> dict:
         "ORDER BY id DESC LIMIT 1", (session_id,)).fetchone()
     if goal is None or goal[1] == "met":
         pg.upsert_intent(conn, session_id, "goal", user_message[:config.OBJECTIVE_MAX])
+        # 建 goal 的同时，把目标里的 URL / 裸 IP 预提取成资产，让 planner 首轮就能看到目标资产
+        for m in _URL_RE.finditer(user_message):
+            _upsert_url_asset(conn, session_id, m.group(0), source="planner")
+
 
 
     last_result = ""
