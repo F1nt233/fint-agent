@@ -19,6 +19,8 @@ SYSTEM = """你是渗透测试任务的规划者。你没有执行能力，只�
 4. 已有凭据、服务信息要优先利用；不要重复测试已经确认过的内容。
 5. 目标达成，或确认当前凭据/信息下无法继续时，输出 finish。
 6. 如果【当前状态】里还没有任何任务，先 add 一个最小可行的侦察任务（例如探测目标开放的服务/路径），不要直接 finish。
+7. add 新任务时，尽量用 JUSTIFIED_BY 声明它依据哪几条已知事实（从【当前状态】的「已知」列表里取 id）。
+
 
 
 严格按下面格式输出，不要 markdown、不要代码块：
@@ -27,6 +29,7 @@ ACTION: add 或 dispatch 或 finish
 OBJECTIVE: （add 时必填，一句话，不超过 100 字）
 DONE_WHEN: （add 时必填，可验证的完成标准）
 DEPENDS_ON: （add 时可选，任务 id，多个用逗号分隔）
+JUSTIFIED_BY: （add 时可选，本任务依据的事实 id，多个用逗号分隔）
 TASK_ID: （dispatch 时必填，整数）
 REASON: （一句话，说明为什么这一步）"""
 
@@ -60,6 +63,8 @@ def parse_decision(text: str) -> dict:
     action = field("ACTION").lower()
     deps_raw = field("DEPENDS_ON")
     deps = [int(x) for x in re.findall(r"\d+", deps_raw)]
+    just_raw = field("JUSTIFIED_BY")
+    just = [int(x) for x in re.findall(r"\d+", just_raw)]
     tid_raw = field("TASK_ID")
     tid = int(tid_raw) if tid_raw.isdigit() else None
 
@@ -68,6 +73,7 @@ def parse_decision(text: str) -> dict:
         "objective": field("OBJECTIVE"),
         "done_when": field("DONE_WHEN"),
         "depends_on": deps,
+        "justified_by": just,
         "task_id": tid,
         "reason": field("REASON"),
     }
@@ -100,6 +106,13 @@ def validate(decision: dict, candidates: list[dict],
         for old in _open_objectives(conn, session_id):
             if old[:20] == obj[:20]:
                 return f"与未收尾任务重复: {old[:30]}"
+        for j in decision["justified_by"]:
+            row = conn.execute(
+                "SELECT kind, state FROM intents WHERE id=? AND session_id=?",
+                (j, session_id),
+            ).fetchone()
+            if row is None or row[0] not in ("fact", "finding") or row[1] != "confirmed":
+                return f"JUSTIFIED_BY 里的 {j} 不是已确认的 fact/finding"
         for d in decision["depends_on"]:
             row = conn.execute(
                 "SELECT kind FROM intents WHERE id=? AND session_id=?",

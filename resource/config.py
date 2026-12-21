@@ -126,7 +126,7 @@ TRANSITIONS是每种意图节点类型允许的状态迁移。
 """
 ASSET_TYPES = ("root_domain", "subdomain", "ip", "service", "endpoint", "credential")
 KINDS = ("goal", "intent", "fact", "finding")
-REL_TYPES = ("spawns", "depends_on", "yields", "about")
+REL_TYPES = ("spawns", "depends_on", "yields", "about", "justifies")
 MAX_ATTEMPT = 3
 OBJECTIVE_MAX = 200          # 写库前截断，防 planner 灌长文本
 

@@ -174,6 +174,8 @@ def run_crew_turn(conn, session_id: str, user_message: str) -> dict:
                                    decision["objective"], done_when=decision["done_when"])
             for dep in decision["depends_on"]:
                 pg.add_edge(conn, session_id, tid, "depends_on", dep)
+            for j in decision["justified_by"]:
+                pg.add_edge(conn, session_id, j, "justifies", tid)
             last_result = f"已添加任务 t{tid}：{decision['objective']}"
             continue
 

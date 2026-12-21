@@ -191,7 +191,7 @@ def render_snapshot(conn, session_id: str,
         for f in reversed(facts):      # 时间正序，便于阅读
             tag = "漏洞" if f["kind"] == "finding" else "事实"
             about = f" ({f['about']})" if f["about"] else ""
-            lines.append(f"- {tag}{about}: {f['statement']}")
+            lines.append(f"- #{f['id']} {tag}{about}: {f['statement']}")
         parts.append("## 已知\n" + "\n".join(lines))
 
     return "\n\n".join(parts)

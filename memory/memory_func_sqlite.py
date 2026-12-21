@@ -60,6 +60,8 @@ def init_db(db_path: str) -> sqlite3.Connection:
             CHECK (
                 (rel = 'about' AND src_kind = 'intent' AND dst_kind = 'asset')
                 OR
+                (rel = 'justifies' AND src_kind='intent' AND dst_kind='intent')
+                OR
                 (rel IN ('spawns','depends_on','yields') AND src_kind = 'intent' AND dst_kind = 'intent')
             )
         );
