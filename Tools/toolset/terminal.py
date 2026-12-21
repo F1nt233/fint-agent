@@ -1,7 +1,9 @@
 from ..tool_func import registry
-import json,subprocess
+import json,subprocess,os
+from pathlib import Path
 from resource import config
 BLOCKED_COMMANDS = ["del","rd","format","diskpart", "reg delete","taskkill","shutdown"]
+TERMINAL_CWD = Path(__file__).resolve().parent.parent.parent/"test"  # 项目根目录
 
 def handle_terminal(args, **kwargs):
     command = args.get("command", "")
@@ -9,6 +11,8 @@ def handle_terminal(args, **kwargs):
     for blocked in BLOCKED_COMMANDS:
         if blocked in command:
             return json.dumps({"错误": f"被拦截: {blocked}"})
+
+    TERMINAL_CWD.mkdir(exist_ok=True)     # 确保 test/ 存在
 
     try:
         result = subprocess.run(
@@ -18,7 +22,8 @@ def handle_terminal(args, **kwargs):
             timeout=30,
             text=True, 
             encoding="utf-8", 
-            errors="replace"
+            errors="replace",
+            cwd = str(TERMINAL_CWD)
         )
         output = result.stdout + result.stderr
         return output[:10000] if output else "(无输出)"

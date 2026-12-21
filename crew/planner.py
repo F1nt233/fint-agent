@@ -28,8 +28,8 @@ SYSTEM = """你是渗透测试任务的规划者。你没有执行能力，只�
 ACTION: add 或 dispatch 或 finish
 OBJECTIVE: （add 时必填，一句话，不超过 100 字）
 DONE_WHEN: （add 时必填，可验证的完成标准）
-DEPENDS_ON: （add 时可选，任务 id，多个用逗号分隔）
-JUSTIFIED_BY: （add 时可选，本任务依据的事实 id，多个用逗号分隔）
+DEPENDS_ON: （add 时必填，任务 id，多个用逗号分隔）
+JUSTIFIED_BY: （add 时必填，本任务依据的事实 id，多个用逗号分隔）
 TASK_ID: （dispatch 时必填，整数）
 REASON: （一句话，说明为什么这一步）"""
 

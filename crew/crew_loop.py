@@ -2,6 +2,7 @@
 #外部库
 import json
 import re
+import time
 #内部库
 from crew import plan_graph as pg
 from crew import planner as pl
@@ -122,6 +123,7 @@ def _write_back(conn, sid, task: dict, output: str) -> str:
 
 def run_crew_turn(conn, session_id: str, user_message: str) -> dict:
     """一次用户输入 → 多轮 planner/executor，直到 finish 或无进展。"""
+    t0 = time.time()
     mfs.add_message(conn, session_id, {"role": "user", "content": user_message})
 
     goal = conn.execute(
@@ -167,6 +169,7 @@ def run_crew_turn(conn, session_id: str, user_message: str) -> dict:
             pg.set_intent_state(conn, session_id, gid, "met")
             text = _facts_summary(conn, session_id) or decision.get("reason") or "任务结束"
             mfs.add_message(conn, session_id, {"role": "assistant", "content": text})
+            print(f"[crew] 任务完成，总耗时 {time.time() - t0:.1f}s")
             return {"final_response": text}
 
         if action == "add":
