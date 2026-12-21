@@ -164,7 +164,8 @@ def decide(conn, session_id: str, last_result: str = "",
     # 唯一的短路：目标已达成，且确实没有可干的活
     if not candidates and not pending and goal_state == "met":
         return {"action": "finish", "objective": "", "done_when": "",
-                "depends_on": [], "task_id": None, "reason": "目标已达成"}
+                "depends_on": [], "justified_by": [], "task_id": None, "reason": "目标已达成"}
+
 
     snapshot = pg.render_snapshot(conn, session_id, max_assets, max_facts)
     user_msg = build_user_msg(snapshot, candidates, last_result)
