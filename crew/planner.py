@@ -28,7 +28,7 @@ SYSTEM = """你是渗透测试任务的规划者。你没有执行能力，只�
 ACTION: add 或 dispatch 或 finish
 OBJECTIVE: （add 时必填，一句话，不超过 100 字）
 DONE_WHEN: （add 时必填，可验证的完成标准）
-DEPENDS_ON: （add 时必填，任务 id，多个用逗号分隔）
+DEPENDS_ON: （add 时可选，任务 id，多个用逗号分隔）
 JUSTIFIED_BY: （add 时必填，本任务依据的事实 id，多个用逗号分隔）
 TASK_ID: （dispatch 时必填，整数）
 REASON: （一句话，说明为什么这一步）"""
@@ -106,6 +106,15 @@ def validate(decision: dict, candidates: list[dict],
         for old in _open_objectives(conn, session_id):
             if old[:20] == obj[:20]:
                 return f"与未收尾任务重复: {old[:30]}"
+            
+        # 条件必填：已有 confirmed fact/finding 时，JUSTIFIED_BY 不允许为空
+        has_facts = conn.execute(
+            "SELECT count(*) FROM intents WHERE session_id=? AND kind IN ('fact','finding') "
+            "AND state='confirmed'", (session_id,)).fetchone()[0]
+        if has_facts and not decision["justified_by"]:
+            return "已有已确认的事实，add 必须用 JUSTIFIED_BY 声明依据（首轮无事实时可空）"
+
+
         for j in decision["justified_by"]:
             row = conn.execute(
                 "SELECT kind, state FROM intents WHERE id=? AND session_id=?",
