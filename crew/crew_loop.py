@@ -78,11 +78,20 @@ _REL_PATH_RE = re.compile(
 
 
 
+# 回环 / 本机 / 占位地址：127.x、localhost、0.0.0.0、::1（可带端口和路径）
+_LOOPBACK_RE = re.compile(
+    r"^(?:127\.\d{1,3}\.\d{1,3}\.\d{1,3}|localhost|0\.0\.0\.0|::1)(?::\d+)?(?:/.*)?$"
+)
+
+
 def _upsert_url_asset(conn, sid, url, source="planner") -> int | None:
     url = (url or "").strip().rstrip("/")
     if not url:               # 空就返回 None，不再用长度卡
         return None
     key = re.sub(r"^https?://", "", url)
+    # 回环地址不是「目标站点的资产」，是 SSRF 探测时专家脑内的内部资源，不落库
+    if _LOOPBACK_RE.match(key):
+        return None
     return pg.upsert_asset(conn, sid, "endpoint", key, {"url": url}, source=source)
 
 
@@ -127,7 +136,12 @@ def _attach_host(conn, sid, path: str) -> str:
     返回完整 URL；找不到根 host 就返回原路径。"""
     row = conn.execute(
         "SELECT key FROM assets WHERE session_id=? AND type='endpoint' "
-        "AND key NOT LIKE '%/%' ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
+        "AND key NOT LIKE '%/%' "
+        "AND key NOT LIKE '127.%' "
+        "AND key NOT LIKE 'localhost%' "
+        "AND key NOT LIKE '0.0.0.0%' "
+        "AND key NOT LIKE '::1%' "
+        "ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
     if not row:
         return path
     host = row[0].rstrip("/")
