@@ -202,6 +202,9 @@ def run_crew_turn(conn, session_id: str, user_message: str) -> dict:
 
         err = pl.validate(decision, candidates, conn, session_id)
         if err:
+            # 拒绝也是「有活动」：planner 正在尝试但被拦下，不能算 stall。
+            # 否则会陷入「输出动作→被拒→DB 不变→连续 N 轮→误判 stall 停掉」的死锁。
+            same, last_sig = 0, sig
             last_result = f"上一轮动作被拒绝：{err}"
             continue
 

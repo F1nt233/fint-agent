@@ -109,11 +109,15 @@ def validate(decision: dict, candidates: list[dict],
                 return f"与未收尾任务重复: {old[:30]}"
             
         # 条件必填：已有 confirmed fact/finding 时，JUSTIFIED_BY 不允许为空
-        has_facts = conn.execute(
-            "SELECT count(*) FROM intents WHERE session_id=? AND kind IN ('fact','finding') "
-            "AND state='confirmed'", (session_id,)).fetchone()[0]
+        fact_rows = conn.execute(
+            "SELECT id FROM intents WHERE session_id=? AND kind IN ('fact','finding') "
+            "AND state='confirmed' ORDER BY id", (session_id,)).fetchall()
+        has_facts = len(fact_rows) > 0
         if has_facts and not decision["justified_by"]:
-            return "已有已确认的事实，add 必须用 JUSTIFIED_BY 声明依据（首轮无事实时可空）"
+            avail = ", ".join(f"#{r[0]}" for r in fact_rows)
+            return (f"已有已确认的事实，add 必须用 JUSTIFIED_BY 声明依据。"
+                    f"当前可引用的事实 id：{avail}。"
+                    f"请补一行 JUSTIFIED_BY: <id>（多个用逗号分隔）后重试。")
 
 
         for j in decision["justified_by"]:
@@ -122,7 +126,9 @@ def validate(decision: dict, candidates: list[dict],
                 (j, session_id),
             ).fetchone()
             if row is None or row[0] not in ("fact", "finding") or row[1] != "confirmed":
-                return f"JUSTIFIED_BY 里的 {j} 不是已确认的 fact/finding"
+                avail = ", ".join(f"#{r[0]}" for r in fact_rows) if fact_rows else "（无）"
+                return (f"JUSTIFIED_BY 里的 {j} 不是已确认的 fact/finding。"
+                        f"当前可引用的事实 id：{avail}。")
         for d in decision["depends_on"]:
             row = conn.execute(
                 "SELECT kind FROM intents WHERE id=? AND session_id=?",
