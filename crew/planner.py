@@ -19,7 +19,7 @@ SYSTEM = """你是渗透测试任务的规划者。你没有执行能力，只�
 4. 已有凭据、服务信息要优先利用；不要重复测试已经确认过的内容。
 5. 目标达成，或确认当前凭据/信息下无法继续时，输出 finish。
 6. 如果【当前状态】里还没有任何任务，先 add 一个最小可行的侦察任务（例如探测目标开放的服务/路径），不要直接 finish。
-7. add 新任务时，尽量用 JUSTIFIED_BY 声明它依据哪几条已知事实（从【当前状态】的「已知」列表里取 id）。
+7. add 新任务时，必须用 JUSTIFIED_BY 声明它依据哪几条已知事实（从【当前状态】的「已知」列表里取 id）；如果「已知」里没有任何 fact/finding（首轮侦察），JUSTIFIED_BY 填 0 或留空。
 
 
 
@@ -64,7 +64,8 @@ def parse_decision(text: str) -> dict:
     deps_raw = field("DEPENDS_ON")
     deps = [int(x) for x in re.findall(r"\d+", deps_raw)]
     just_raw = field("JUSTIFIED_BY")
-    just = [int(x) for x in re.findall(r"\d+", just_raw)]
+    # 0 是「首轮无事实」的占位符，过滤掉，不作为真实 fact id
+    just = [int(x) for x in re.findall(r"\d+", just_raw) if int(x) != 0]
     tid_raw = field("TASK_ID")
     tid = int(tid_raw) if tid_raw.isdigit() else None
 

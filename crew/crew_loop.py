@@ -52,10 +52,28 @@ def _extract_result(text: str) -> tuple[str, str]:
     return "failed", "专家未给出 RESULT/SUMMARY 结论"
 
 
+def _failure_feedback(text: str) -> str:
+    """从失败输出里抠出「专家到底试了什么、卡在哪」，回喂给 planner 供其调整。"""
+    t = text or ""
+    # 优先取显式的失败结论行
+    m = re.search(r"(?:RESULT|SUMMARY)[:：]\s*(.+)", t, re.I)
+    if m:
+        return m.group(1).strip()[:300]
+    # 退而求其次：取末尾若干行作为「现场」，让 planner 看到专家停在何处
+    tail = [ln.strip() for ln in t.strip().splitlines() if ln.strip()][-8:]
+    return "专家输出未给显式结论，末尾现场：" + (" | ".join(tail))[:300]
+
+
 
 # 完整 URL，或裸 IP（可带端口）
 _URL_RE = re.compile(
     r"(?:https?://[\w.-]+|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?(?:/[\w./?#=&-]*)?"
+)
+
+# 相对路径：以 / 开头，段名含 \w、-、.，段间用 / 连接。
+# 起点由前面的分隔符（空白/中英文标点/反引号/括号）或行首界定，避免把完整 URL 的路径部分误当相对路径
+_REL_PATH_RE = re.compile(
+    r"(?:^|[\s,`'\"()，。、；：])/([\w.-]+(?:/[\w.-]+)*)"
 )
 
 
@@ -70,12 +88,24 @@ def _upsert_url_asset(conn, sid, url, source="planner") -> int | None:
 
 
 def _extract_assets_from_output(conn, sid, output) -> list[int]:
-    """从专家输出里抠 URL / 端口，落库，返回 asset_id 列表。"""
+    """从专家输出里抠 URL / 端口 / 相对路径，落库，返回 asset_id 列表。"""
     ids = []
     seen = set()
 
+    # ① 完整 URL / 裸 IP
     for m in _URL_RE.finditer(output or ""):
         u = m.group(0)
+        if u in seen:
+            continue
+        seen.add(u)
+        aid = _upsert_url_asset(conn, sid, u, source="expert")
+        if aid is not None:
+            ids.append(aid)
+
+    # ② 相对路径：拼到当前目标 host 下再落库
+    for m in _REL_PATH_RE.finditer(output or ""):
+        path = m.group(1)
+        u = _attach_host(conn, sid, path)
         if u in seen:
             continue
         seen.add(u)
@@ -92,12 +122,26 @@ def _extract_assets_from_output(conn, sid, output) -> list[int]:
     return ids
 
 
+def _attach_host(conn, sid, path: str) -> str:
+    """把相对路径拼到当前 session 的「根 host」上（纯 host:port、不含路径的 endpoint），
+    返回完整 URL；找不到根 host 就返回原路径。"""
+    row = conn.execute(
+        "SELECT key FROM assets WHERE session_id=? AND type='endpoint' "
+        "AND key NOT LIKE '%/%' ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
+    if not row:
+        return path
+    host = row[0].rstrip("/")
+    path = path if path.startswith("/") else "/" + path
+    return f"{host}{path}"
+
+
 def _write_back(conn, sid, task: dict, output: str) -> str:
     status, summary = _extract_result(output)
 
     if status == "failed":
         pg.set_intent_state(conn, sid, task["id"], "failed")
-        return f"任务 t{task['id']} 失败：{summary}"
+        # 回喂失败原因，让 planner 承担反馈作用：知道专家试了什么、卡在哪，才能针对性调整而不是盲目重建
+        return f"任务 t{task['id']} 失败：{_failure_feedback(output)}"
 
     if not pg.set_intent_state(conn, sid, task["id"], "done"):
         return f"任务 t{task['id']} 状态已被改动，跳过回写"
@@ -179,6 +223,16 @@ def run_crew_turn(conn, session_id: str, user_message: str) -> dict:
                 pg.add_edge(conn, session_id, tid, "depends_on", dep)
             for j in decision["justified_by"]:
                 pg.add_edge(conn, session_id, j, "justifies", tid)
+            # intent 显式指向目标资产：把 objective 里出现的 URL / 相对路径 挂 targets 边
+            for m in _URL_RE.finditer(decision["objective"] or ""):
+                aid = _upsert_url_asset(conn, session_id, m.group(0), source="planner")
+                if aid is not None:
+                    pg.add_edge(conn, session_id, tid, "targets", aid, dst_kind="asset")
+            for m in _REL_PATH_RE.finditer(decision["objective"] or ""):
+                u = _attach_host(conn, session_id, m.group(1))
+                aid = _upsert_url_asset(conn, session_id, u, source="planner")
+                if aid is not None:
+                    pg.add_edge(conn, session_id, tid, "targets", aid, dst_kind="asset")
             last_result = f"已添加任务 t{tid}：{decision['objective']}"
             continue
 
